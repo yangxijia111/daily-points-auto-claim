@@ -51,8 +51,8 @@
 ### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/<your-username>/<your-repo>.git
-cd <your-repo>
+git clone https://github.com/yangxijia111/daily-points-auto-claim.git
+cd daily-points-auto-claim
 ```
 
 ### 2. 配置应用路径

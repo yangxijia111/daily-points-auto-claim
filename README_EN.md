@@ -51,8 +51,8 @@ Both tasks share the same mechanism:
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/<your-username>/<your-repo>.git
-cd <your-repo>
+git clone https://github.com/yangxijia111/daily-points-auto-claim.git
+cd daily-points-auto-claim
 ```
 
 ### 2. Configure the app paths
