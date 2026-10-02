@@ -1,4 +1,4 @@
-# 每日积分自动领取（WorkBuddy + TraeWork）
+# 每日积分自动领取（WorkBuddy + TraeWork + Qoder）
 
 <div align="center">
 
@@ -9,7 +9,7 @@
 [![Protocol](https://img.shields.io/badge/CDP-Chrome%20DevTools%20Protocol-4285F4?logo=googlechrome&logoColor=white)](https://chromedevtools.github.io/devtools-protocol/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-零依赖的 Windows 定时自动化脚本：通过 Chrome DevTools Protocol 在 Electron 应用页面内注入 JS，每天自动领取 WorkBuddy 和 TraeWork CN 的签到积分。**锁屏也能正常运行。**
+零依赖的 Windows 定时自动化脚本：通过 Chrome DevTools Protocol 在 Electron 应用页面内注入 JS，每天自动领取 WorkBuddy、TraeWork CN 和 Qoder CN 的签到积分。**锁屏也能正常运行。**
 
 </div>
 
@@ -21,6 +21,9 @@
 |---|---|---|---|---|
 | WorkBuddy 每日领积分 | WorkBuddy | “Buddy 加油站”每日 100 积分 | 每天 **09:00** | 9222 |
 | TraeWork 每日签到 | TraeWork CN（TRAE SOLO CN 桌面端） | 每日签到 200 Work 专属积分 | 每天 **09:05** | 9223 |
+| Qoder 每日领 Credits | Qoder CN | Rewards 活动每日 100 通用 Credits | 每天 **10:10** | 9224 |
+
+> Qoder 的 Credits 每日 **10:00（UTC+8）刷新**，因此默认定在 10:10；改时间时请保持在 10:00 之后。
 
 ## ✨ 特性
 
@@ -33,18 +36,20 @@
 
 ## 🔧 工作原理
 
-两个任务原理相同：
+三个任务原理相同：
 
 1. 目标应用（Electron）以 `--remote-debugging-port` 调试模式启动（已运行则重启为调试模式）
 2. 通过 HTTP 端点 `/json` 找到主页面 target，用 WebSocket 建立 CDP 连接
 3. 通过 `Runtime.evaluate` 在页面上下文注入 JS，定位领取/签到按钮并点击（WorkBuddy 需穿透 shadow DOM）
 4. 轮询按钮状态变化验证结果，随后恢复现场（脚本自己启动的应用自动关闭）
 
+Qoder 略有不同：其 Rewards 活动弹窗是**跨源 iframe**（`openapi.qoder.com.cn`），脚本先在主页面点击“查看我的用量”→“打开 Rewards”弹出活动，再从 `/json` 里找到该 iframe 自身的 CDP target 直连进去领取（iframe 内按钮使用混淆 class，故按文本定位）。
+
 ## 📦 环境要求
 
 - Windows 10 / 11
 - Node.js ≥ 18（用到全局 `fetch` 和 `WebSocket`）
-- WorkBuddy 和/或 TRAE SOLO CN 桌面端，且**保持已登录状态**
+- WorkBuddy 和/或 TRAE SOLO CN、Qoder CN 桌面端，且**保持已登录状态**
 
 ## 🚀 快速开始
 
@@ -66,11 +71,12 @@ cp config.example.json config.json
 ```json
 {
   "workbuddyExe": "C:\\Path\\To\\WorkBuddy.exe",
-  "traeworkExe": "C:\\Path\\To\\TRAE SOLO CN.exe"
+  "traeworkExe": "C:\\Path\\To\\TRAE SOLO CN.exe",
+  "qoderExe": "C:\\Path\\To\\Qoder CN.exe"
 }
 ```
 
-> `config.json` 已在 `.gitignore` 中，不会被提交。也可以用环境变量 `WORKBUDDY_EXE` / `TRAEWORK_EXE` 代替（优先级更高）。只用一个应用的话，只填对应的键即可。
+> `config.json` 已在 `.gitignore` 中，不会被提交。也可以用环境变量 `WORKBUDDY_EXE` / `TRAEWORK_EXE` / `QODER_EXE` 代替（优先级更高）。只用一个应用的话，只填对应的键即可。
 
 ### 3. 手动运行验证
 
@@ -80,6 +86,9 @@ node claim_points.mjs --keep-open  # 领完后保持应用打开
 
 node traework_checkin.mjs              # TraeWork 签到
 node traework_checkin.mjs --keep-open  # 签完后保持应用打开
+
+node qoder_checkin.mjs              # Qoder 领取每日 100 Credits
+node qoder_checkin.mjs --keep-open  # 领完后保持应用打开
 ```
 
 退出码：`0` 成功 / `1` 失败（失败原因见日志）。
@@ -100,6 +109,12 @@ $action = New-ScheduledTaskAction -Execute "node.exe" -Argument "traework_checki
 $trigger = New-ScheduledTaskTrigger -Daily -At "09:05"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
 Register-ScheduledTask -TaskName "TraeWork每日领积分" -Action $action -Trigger $trigger -Settings $settings
+
+# Qoder：每天 10:10（Credits 每日 10:00 刷新，需定在 10:00 之后）
+$action = New-ScheduledTaskAction -Execute "node.exe" -Argument "qoder_checkin.mjs" -WorkingDirectory "脚本所在目录"
+$trigger = New-ScheduledTaskTrigger -Daily -At "10:10"
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+Register-ScheduledTask -TaskName "Qoder每日领Credits" -Action $action -Trigger $trigger -Settings $settings
 ```
 
 > 需确保 `node.exe` 在系统 PATH 中，或在 `-Execute` 中写 Node 的完整路径。
@@ -110,10 +125,12 @@ Register-ScheduledTask -TaskName "TraeWork每日领积分" -Action $action -Trig
 # 查看状态
 schtasks /Query /TN "WorkBuddy每日领积分"
 schtasks /Query /TN "TraeWork每日领积分"
+schtasks /Query /TN "Qoder每日领Credits"
 
 # 手动触发
 schtasks /Run /TN "WorkBuddy每日领积分"
 schtasks /Run /TN "TraeWork每日领积分"
+schtasks /Run /TN "Qoder每日领Credits"
 
 # 修改时间（例如改成 08:30）
 $t = New-ScheduledTaskTrigger -Daily -At "08:30"
@@ -129,10 +146,13 @@ schtasks /Delete /TN "WorkBuddy每日领积分" /F
 |---|---|
 | `claim_points.mjs` | WorkBuddy 领积分主脚本（计划任务调用） |
 | `traework_checkin.mjs` | TraeWork 签到主脚本（计划任务调用） |
+| `qoder_checkin.mjs` | Qoder 领 Credits 主脚本（计划任务调用） |
 | `claim_points.log` | WorkBuddy 运行日志，排查问题先看这里 |
 | `traework_checkin.log` | TraeWork 运行日志，排查问题先看这里 |
+| `qoder_checkin.log` | Qoder 运行日志，排查问题先看这里 |
 | `cdp.mjs` | WorkBuddy 调试辅助工具（手动连 CDP 执行任意 JS） |
 | `trae_cdp.mjs` | TraeWork 调试辅助工具（在 TraeWork 页面执行指定 JS 文件） |
+| `qoder_cdp.mjs` | Qoder 调试辅助工具（在 Qoder 主页面或 Rewards 活动页执行指定 JS 文件） |
 | `config.example.json` | 配置模板，复制为 `config.json` 后填写本机应用路径 |
 
 调试工具用法：
@@ -141,13 +161,15 @@ schtasks /Delete /TN "WorkBuddy每日领积分" /F
 node cdp.mjs targets            # 列出 WorkBuddy 所有页面 target
 node cdp.mjs eval "<js表达式>"   # 在 WorkBuddy 页面执行表达式
 node trae_cdp.mjs 探测脚本.js    # 在 TraeWork 页面执行任意 JS 文件并打印结果
+node qoder_cdp.mjs 探测脚本.js           # 在 Qoder 主页面执行 JS 文件
+node qoder_cdp.mjs 探测脚本.js iframe    # 在 Rewards 活动页 iframe 执行 JS 文件（需先打开活动弹窗）
 ```
 
 ## ⚠️ 注意事项
 
-- **依赖登录态**：两个客户端需保持已登录（平时正常使用即可）
-- **界面改版风险**：若应用更新导致类名变化（WorkBuddy 的 `fuel-station` / `fuel-btn`，TraeWork 的 `accountTrigger` / `accountCheckinButton`），脚本会写失败日志并保留现场，需更新脚本中 `PAGE_JS` 的选择器
-- **端口冲突**：9222 / 9223 被其他应用占用会导致启动失败
+- **依赖登录态**：三个客户端需保持已登录（平时正常使用即可）
+- **界面改版风险**：若应用更新导致定位失效（WorkBuddy 的 `fuel-station` / `fuel-btn`，TraeWork 的 `accountTrigger` / `accountCheckinButton`，Qoder 的“查看我的用量”/“打开 Rewards”/“领取”按钮文案），脚本会写失败日志并保留现场，需更新脚本中对应的选择器/文案
+- **端口冲突**：9222 / 9223 / 9224 被其他应用占用会导致启动失败
 - 运行日志（`*.log`）与本地配置（`config.json`）已在 `.gitignore` 中，不会被提交
 
 ## 📄 免责声明
