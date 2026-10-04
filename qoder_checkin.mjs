@@ -1,8 +1,8 @@
 // Qoder CN 每日领取 100 Credits 脚本
 // 原理：Qoder CN 是 Electron 应用，带 --remote-debugging-port 启动后：
-//       1) 通过 CDP 在主页面依次点击"查看我的用量"→"打开 Rewards"，弹出活动弹窗
-//       2) 活动弹窗是跨源 iframe（openapi.qoder.com.cn/growth-page/activity-iframe），
-//          它自身是独立 CDP target，直接连上去执行领取逻辑
+//       1) Qoder 0.4.3+ 有待领取权益时会自动弹出 Rewards 活动弹窗（跨源 iframe：
+//          openapi.qoder.com.cn/growth-page/activity-iframe），它自身是独立 CDP target
+//       2) 未自动弹出时，通过 CDP 在主页面点击"查看我的用量"→"打开 Rewards"触发弹窗
 //       3) 活动页按钮使用混淆 class（部署即变），因此全部按文本/aria-label 定位
 // 用法：node qoder_checkin.mjs [--keep-open]   （默认：脚本自己启动的 Qoder 领完后自动退出）
 import { spawn, execSync } from 'node:child_process';
@@ -40,46 +40,38 @@ const log = (msg) => {
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-// 在主页面执行：打开用量面板 → 点开 Rewards，触发活动弹窗 iframe 创建
+// 在主页面执行：点击入口打开 Rewards 活动弹窗
+// （0.4.3 起"查看我的用量"按钮的 aria-label 带"，有权益活动待领取"后缀，用 includes 宽匹配）
 const OPEN_REWARDS_JS = `
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const findByLabel = (kw) => [...document.querySelectorAll('button')].find(b =>
-    ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).includes(kw));
-  // 等"打开 Rewards"按钮出现（可能是用量面板未打开，点击触发按钮后出现）
-  const waitRewards = async (loops) => {
+    ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).includes(kw)
+      && (b.offsetWidth || b.offsetHeight));
+  const waitBtn = async (kw, loops) => {
     for (let i = 0; i < loops; i++) {
-      const b = findByLabel('打开 Rewards');
-      if (b && (b.offsetWidth || b.offsetHeight)) return b;
+      const b = findByLabel(kw);
+      if (b) return b;
       await sleep(500);
     }
     return null;
   };
 
-  // 1. 若活动弹窗已打开（主页面只剩"关闭"按钮），或面板已展开，直接拿到 Rewards 按钮
-  let rewardsBtn = await waitRewards(4);
+  // 1. 等左下角"查看我的用量"按钮出现（应用刚启动时界面需要渲染，最多 60 秒）
+  const usageBtn = await waitBtn('查看我的用量', 120);
+  if (!usageBtn) return { ok: false, reason: '未找到"查看我的用量"按钮，界面可能未加载完成或未登录' };
 
-  // 2. 等左下角"查看我的用量"按钮出现（应用刚启动时界面需要渲染，最多 60 秒）
-  if (!rewardsBtn) {
-    let usageBtn = null;
-    for (let i = 0; i < 120; i++) {
-      usageBtn = findByLabel('查看我的用量');
-      if (usageBtn) break;
-      await sleep(500);
+  // 2. 打开用量面板，等"打开 Rewards"入口出现；面板是 toggle，偶发点击丢失时补点一次
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rewardsBtn = await waitBtn('Rewards', 20);
+    if (rewardsBtn) {
+      rewardsBtn.click();
+      return { ok: true };
     }
-    if (!usageBtn) return { ok: false, reason: '未找到"查看我的用量"按钮，界面可能未加载完成或未登录' };
-
-    // 3. 打开用量面板等 Rewards 出现；面板是 toggle，偶发点击丢失时补点一次
-    for (let attempt = 0; attempt < 2 && !rewardsBtn; attempt++) {
-      usageBtn.click();
-      rewardsBtn = await waitRewards(20);
-    }
+    usageBtn.click();
+    await sleep(1000);
   }
-  if (!rewardsBtn) return { ok: false, reason: '用量面板已尝试打开，但未找到"打开 Rewards"入口（活动可能已下线）' };
-
-  // 4. 打开活动弹窗（跨源 iframe 由宿主创建，随后脚本从 CDP target 列表里找它）
-  rewardsBtn.click();
-  return { ok: true };
+  return { ok: false, reason: '用量面板已尝试打开，但未找到 Rewards 入口（活动可能已下线）' };
 })()
 `;
 
@@ -88,9 +80,11 @@ const CLAIM_JS = `
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  // 领取按钮：文本含"领取"（未领时为"立即领取/领取"，已领后为"已领取"且 disabled）
-  const findClaimBtn = () => [...document.querySelectorAll('button')].find(b =>
-    (b.textContent || '').includes('领取'));
+  // 领取按钮：未领时文本为"领取"，已领后为"已领取"且 disabled
+  const findClaimBtn = () =>
+    [...document.querySelectorAll('button')].find(b => (b.textContent || '').trim() === '领取')
+    || [...document.querySelectorAll('button')].find(b =>
+      (b.textContent || '').includes('领取') && !(b.getAttribute('aria-label') || '').includes('关闭'));
 
   // 等活动卡片渲染（最多 20 秒）
   let btn = null;
@@ -105,6 +99,14 @@ const CLAIM_JS = `
     const b = findClaimBtn();
     if (!b) return null;
     return { txt: (b.textContent || '').trim().replace(/\\s+/g, ' '), disabled: !!b.disabled };
+  };
+
+  const closeDialog = () => {
+    try {
+      const close = [...document.querySelectorAll('button')].find(b =>
+        (b.getAttribute('aria-label') || '').includes('关闭活动'));
+      if (close) close.click();
+    } catch {}
   };
 
   let s = state();
@@ -124,15 +126,6 @@ const CLAIM_JS = `
     }
   }
   return { ok: false, reason: '点击已执行，但 20 秒内未见按钮变为已领取状态，请人工确认', before: s };
-
-  // 关闭活动弹窗（失败不影响结果）
-  function closeDialog() {
-    try {
-      const close = [...document.querySelectorAll('button')].find(b =>
-        (b.getAttribute('aria-label') || '').includes('关闭活动'));
-      if (close) close.click();
-    } catch {}
-  }
 })()
 `;
 
@@ -180,7 +173,7 @@ async function findMainTarget(timeoutMs) {
   return null;
 }
 
-// 等待活动弹窗 iframe target 出现（点击"打开 Rewards"后由宿主创建）
+// 等待活动弹窗 iframe target 出现（有待领取权益时 0.4.3+ 启动即自动弹出）
 async function findActivityIframe(timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -251,10 +244,10 @@ async function main() {
 
   log('已连接 Qoder 主页面');
 
-  // 第一步：若活动弹窗已打开（复用实例时可能残留），直接跳到领取步骤
-  let iframe = await findActivityIframe(2000);
+  // 第一步：等活动弹窗自动弹出（0.4.3+ 有待领取权益时启动即弹）；已打开则直接领取
+  let iframe = await findActivityIframe(25000);
 
-  // 第二步：在主页面打开 Rewards 活动弹窗
+  // 第二步：未自动弹出时，在主页面点击入口打开 Rewards 活动弹窗
   if (!iframe) {
     let opened;
     try {

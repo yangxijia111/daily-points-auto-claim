@@ -21,9 +21,9 @@
 |---|---|---|---|---|
 | WorkBuddy 每日领积分 | WorkBuddy | “Buddy 加油站”每日 100 积分 | 每天 **09:00** | 9222 |
 | TraeWork 每日签到 | TraeWork CN（TRAE SOLO CN 桌面端） | 每日签到 200 Work 专属积分 | 每天 **09:05** | 9223 |
-| Qoder 每日领 Credits | Qoder CN | Rewards 活动每日 100 通用 Credits | 每天 **10:10** | 9224 |
+| Qoder 每日领 Credits | Qoder CN | Rewards 活动每日 100 通用 Credits | 每天 **09:10 及 10:10** | 9224 |
 
-> Qoder 的 Credits 每日 **10:00（UTC+8）刷新**，因此默认定在 10:10；改时间时请保持在 10:00 之后。
+> Qoder 的 Credits 每日 **10:00（UTC+8）刷新**：09:10 为主运行时间，10:10 兜底补领当天刷新后的额度。脚本幂等（已领取自动跳过），一天多次运行无副作用。
 
 ## ✨ 特性
 
@@ -43,7 +43,7 @@
 3. 通过 `Runtime.evaluate` 在页面上下文注入 JS，定位领取/签到按钮并点击（WorkBuddy 需穿透 shadow DOM）
 4. 轮询按钮状态变化验证结果，随后恢复现场（脚本自己启动的应用自动关闭）
 
-Qoder 略有不同：其 Rewards 活动弹窗是**跨源 iframe**（`openapi.qoder.com.cn`），脚本先在主页面点击“查看我的用量”→“打开 Rewards”弹出活动，再从 `/json` 里找到该 iframe 自身的 CDP target 直连进去领取（iframe 内按钮使用混淆 class，故按文本定位）。
+Qoder 略有不同：其 Rewards 活动弹窗是**跨源 iframe**（`openapi.qoder.com.cn`）。Qoder 0.4.3+ 在有待领取权益时启动后会自动弹出该活动，脚本优先等待弹窗出现；未自动弹出时再在主页面点击“查看我的用量”→“打开 Rewards”触发。随后从 `/json` 里找到该 iframe 自身的 CDP target 直连进去领取（iframe 内按钮使用混淆 class，故按文本定位）。
 
 ## 📦 环境要求
 
@@ -110,11 +110,12 @@ $trigger = New-ScheduledTaskTrigger -Daily -At "09:05"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
 Register-ScheduledTask -TaskName "TraeWork每日领积分" -Action $action -Trigger $trigger -Settings $settings
 
-# Qoder：每天 10:10（Credits 每日 10:00 刷新，需定在 10:00 之后）
+# Qoder：每天 09:10 与 10:10（Credits 每日 10:00 刷新，10:10 兜底补领，脚本幂等可重复运行）
 $action = New-ScheduledTaskAction -Execute "node.exe" -Argument "qoder_checkin.mjs" -WorkingDirectory "脚本所在目录"
-$trigger = New-ScheduledTaskTrigger -Daily -At "10:10"
+$trigger1 = New-ScheduledTaskTrigger -Daily -At "09:10"
+$trigger2 = New-ScheduledTaskTrigger -Daily -At "10:10"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName "Qoder每日领Credits" -Action $action -Trigger $trigger -Settings $settings
+Register-ScheduledTask -TaskName "Qoder每日领Credits" -Action $action -Trigger $trigger1,$trigger2 -Settings $settings
 ```
 
 > 需确保 `node.exe` 在系统 PATH 中，或在 `-Execute` 中写 Node 的完整路径。

@@ -21,9 +21,9 @@ Zero-dependency Windows automation scripts that inject JS into Electron apps via
 |---|---|---|---|---|
 | WorkBuddy daily points | WorkBuddy | 100 pts/day from the "Buddy Fuel Station" | Daily **09:00** | 9222 |
 | TraeWork daily check-in | TraeWork CN (TRAE SOLO CN desktop) | 200 Work-exclusive pts/day | Daily **09:05** | 9223 |
-| Qoder daily credits | Qoder CN | 100 general Credits/day from the Rewards campaign | Daily **10:10** | 9224 |
+| Qoder daily credits | Qoder CN | 100 general Credits/day from the Rewards campaign | Daily **09:10 & 10:10** | 9224 |
 
-> Qoder credits reset daily at **10:00 (UTC+8)**, hence the 10:10 schedule; keep the time after 10:00 if you change it.
+> Qoder credits reset daily at **10:00 (UTC+8)**: 09:10 is the primary run, and 10:10 catches the freshly reset credits. The script is idempotent (skips when already claimed), so multiple runs per day are safe.
 
 ## ✨ Features
 
@@ -43,7 +43,7 @@ All tasks share the same mechanism:
 3. Inject JS into the page context via `Runtime.evaluate` to locate and click the claim/check-in button (WorkBuddy requires piercing the shadow DOM)
 4. Poll the button state to verify the result, then clean up (apps started by the script are closed automatically)
 
-Qoder works slightly differently: its Rewards campaign opens as a **cross-origin iframe** (`openapi.qoder.com.cn`). The script clicks "View my usage" → "Open Rewards" in the main page, then finds that iframe's own CDP target via `/json` and connects to it directly to claim (buttons inside the iframe use obfuscated class names, so they are located by text).
+Qoder works slightly differently: its Rewards campaign opens as a **cross-origin iframe** (`openapi.qoder.com.cn`). Since Qoder 0.4.3 the campaign dialog pops up automatically on launch whenever there are unclaimed rewards, so the script waits for it first; if it does not appear, it clicks "View my usage" → "Open Rewards" in the main page to open it. It then finds that iframe's own CDP target via `/json` and connects to it directly to claim (buttons inside the iframe use obfuscated class names, so they are located by text).
 
 ## 📦 Requirements
 
@@ -110,11 +110,12 @@ $trigger = New-ScheduledTaskTrigger -Daily -At "09:05"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
 Register-ScheduledTask -TaskName "TraeWork每日领积分" -Action $action -Trigger $trigger -Settings $settings
 
-# Qoder: daily at 10:10 (credits reset at 10:00, so stay after 10:00)
+# Qoder: daily at 09:10 and 10:10 (credits reset at 10:00; the 10:10 run catches the new day's credits; idempotent, safe to re-run)
 $action = New-ScheduledTaskAction -Execute "node.exe" -Argument "qoder_checkin.mjs" -WorkingDirectory "path\to\scripts"
-$trigger = New-ScheduledTaskTrigger -Daily -At "10:10"
+$trigger1 = New-ScheduledTaskTrigger -Daily -At "09:10"
+$trigger2 = New-ScheduledTaskTrigger -Daily -At "10:10"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName "Qoder每日领Credits" -Action $action -Trigger $trigger -Settings $settings
+Register-ScheduledTask -TaskName "Qoder每日领Credits" -Action $action -Trigger $trigger1,$trigger2 -Settings $settings
 ```
 
 > Make sure `node.exe` is on the system PATH, or use its full path in `-Execute`.
